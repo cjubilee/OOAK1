@@ -1,0 +1,31 @@
+OOAK FEATURES
+---------------PHASE 1
+#Photo Recognition 
+
+#Buyer determines the region to buy from(Cross region and same region offer)
+
+#Seller Multi-Category(seller can sell  diffrent stuff on the platform)
+
+#Policies to help solve delivery disputes and many more
+
+#After Buyer rejects offer(maybe price wasnt in their range) request stays open and auto-close at 24hr
+
+#Price negotiation isnt available
+
+#Seller and Buyer Onboarding(registration) made simple
+
+#Auto complete deal after buyer forgets to confirm after 48hrs
+
+#Trust score auto updates based on actions such as deals and disputes
+
+#New buyer and seller commands 
+
+#Admin gets all notification including daily summary 
+
+#Failed messages are retried 3x and admin gets alert 
+=======================================================
+
+
+***buyer and seller must know the region they're dealing with
+
+***will a location api help during onboarding to make delivery or hand offs simple.
