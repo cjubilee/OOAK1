@@ -3,8 +3,7 @@ OOAK Configuration — Ghana Marketplace (Twilio + Meta)
 """
 from dotenv import load_dotenv
 load_dotenv()
-# ============ SIMULATOR ============
-SIMULATOR_PASSWORD = os.environ.get("SIMULATOR_PASSWORD")
+
 import os
 
 
@@ -29,6 +28,8 @@ ADMIN_WHATSAPP_NUMBER = os.environ.get("ADMIN_WHATSAPP_NUMBER")
 SUPABASE_URL = os.environ.get("SUPABASE_URL")
 SUPABASE_KEY = os.environ.get("SUPABASE_KEY")
 
+# ============ SIMULATOR ============
+SIMULATOR_PASSWORD = os.environ.get("SIMULATOR_PASSWORD")
 # ============ MARKETPLACE ============
 COUNTRY = "Ghana"
 COUNTRY_CODE = "GH"
