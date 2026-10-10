@@ -1,7 +1,12 @@
 """
 OOAK Configuration — Ghana Marketplace (Twilio + Meta)
 """
+from dotenv import load_dotenv
+load_dotenv()
+# ============ SIMULATOR ============
+SIMULATOR_PASSWORD = os.environ.get("SIMULATOR_PASSWORD")
 import os
+
 
 # ============ PROVIDER ============
 WHATSAPP_PROVIDER = os.environ.get("WHATSAPP_PROVIDER", "twilio")
