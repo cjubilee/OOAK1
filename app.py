@@ -6,6 +6,7 @@ Supports Twilio and Meta providers.
 from datetime import datetime, timedelta
 import hashlib
 import hmac
+import random
 import re
 import logging
 
@@ -53,6 +54,7 @@ from whatsapp import (
     send_whatsapp_buttons_safe, get_whatsapp_media_url, normalize,
     send_whatsapp_safe,
 )
+import sim_bridge
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
@@ -73,6 +75,8 @@ def get_from_number():
 
 
 def reply(to_number, body, request_id=None):
+    if sim_bridge.capture(to_number, body):
+        return True
     success = send_whatsapp_safe(to_number, body, critical=(request_id is not None))
     if success:
         log_message(request_id, get_from_number(), to_number, "outbound", body)
@@ -80,6 +84,8 @@ def reply(to_number, body, request_id=None):
 
 
 def reply_image(to_number, image_url, caption="", request_id=None):
+    if sim_bridge.capture(to_number, f"[image] {caption}"):
+        return True
     success = send_whatsapp_image_safe(to_number, image_url, caption, critical=(request_id is not None))
     if success and request_id:
         log_message(request_id, get_from_number(), to_number, "outbound", f"[image] {caption}")
@@ -465,10 +471,54 @@ def handle_customer(from_number, body):
         chosen = cats[int(text) - 1]
         update_user_pending_category(user["id"], chosen["id"])
         update_user_state(user["id"], "awaiting_details")
+
+        # Rotating examples per category — picks randomly each time
+        examples = {
+            "phones": [
+                'iPhone 12 128GB, budget 2500',
+                'Samsung Galaxy S21, budget 3000',
+                'Tecno Spark 10, budget 900',
+                'Google Pixel 7, budget 4200',
+                'iPhone 14 Pro Max, budget 8000',
+            ],
+            "consoles": [
+                'PS5 Disc Edition, budget 4500',
+                'Xbox Series X, budget 4200',
+                'Nintendo Switch OLED, budget 3200',
+                'PS4 Pro with 2 controllers, budget 2500',
+                'PS5 Digital + extra pad, budget 4800',
+            ],
+            "computers": [
+                'MacBook Air M2, budget 6500',
+                'Dell XPS 13, budget 5500',
+                'HP Pavilion i5, budget 3800',
+                'Lenovo ThinkPad used, budget 2200',
+                'MacBook Pro 14" M3, budget 15000',
+            ],
+            "other": [
+                'Nike Air Force 1 size 42, budget 600',
+                'Sony WH-1000XM4 headphones, budget 1800',
+                'Nike Dunk Low panda, budget 1200',
+                'Apple Watch Series 9, budget 3200',
+                'Adidas Ultraboost size 43, budget 800',
+            ],
+        }
+
+        openers = [
+            "Nice pick!",
+            "Great choice!",
+            "Cool!",
+            "Alright!",
+            "Got it!",
+        ]
+        opener = random.choice(openers)
+        category_examples = examples.get(chosen["code"], ['anything you need, budget 1000'])
+        example = random.choice(category_examples)
+
         reply(from_number,
-              f"{chosen['emoji']} {chosen['name']} — got it.\n\n"
+              f"{chosen['emoji']} {chosen['name']} — {opener}\n\n"
               f"Tell me what you want and your budget.\n"
-              f"Example: \"iPhone 12, budget 2500\"")
+              f"Example: \"{example}\"")
         return
 
     if state == "awaiting_details":
@@ -1461,6 +1511,11 @@ def check_stale_unapproved_requests():
               f"⏰ Request #{req['id']} unapproved for {hours}h.\n"
               f"Details: {snippet}\n"
               f"Reply 'approve {req['id']}' or 'reject {req['id']}'")
+
+
+# ============ SIMULATOR ============
+from simulator_web import register_simulator
+register_simulator(app)
 
 
 if __name__ == "__main__":
