@@ -1,7 +1,5 @@
-# Testing CodeRabbit review
 """
 OOAK — WhatsApp Marketplace Bot (Ghana)
-Supports Twilio and Meta providers.
 """
 from datetime import datetime, timedelta
 import hashlib
@@ -9,6 +7,9 @@ import hmac
 import random
 import re
 import logging
+import threading
+import time
+import os
 
 from flask import Flask, request as flask_request, jsonify
 
@@ -19,12 +20,13 @@ from regions import (
     region_from_menu_choice
 )
 from supabase_client import (
-    get_all_regions, get_region,
+    get_all_regions, get_region, get_region_distance,
     get_all_categories, get_category,
     get_user_by_phone, get_user_by_id, get_or_create_user, update_user,
     update_user_region, update_user_state, update_user_admin_takeover,
     update_user_search_scope, update_user_pending_category,
-    get_seller_by_phone, get_seller_by_id, is_seller,
+    get_users_by_phones,
+    get_seller_by_phone, get_seller_by_id, get_sellers_by_ids, is_seller,
     check_business_name_exists, create_seller, update_seller,
     update_seller_onboarding_state, update_seller_temp_data,
     merge_seller_temp_data,
@@ -45,7 +47,7 @@ from supabase_client import (
     get_expired_delivery_windows, get_stale_paid_deals,
     mark_payment_nudge_sent, get_seller_silent_deals, mark_shipping_reminder_sent,
     log_message, get_admin_state, update_admin_state, claim_message,
-    get_recent_message_count,
+    get_recent_message_count, get_autopilot, set_autopilot,
     update_trust_score, increment_completed_deals,
     get_stats_for_period,
 )
@@ -67,10 +69,6 @@ app = Flask(__name__)
 # ============ HELPERS ============
 
 def get_from_number():
-    """Get the 'from' number based on the active provider."""
-    provider = getattr(config, "WHATSAPP_PROVIDER", "twilio")
-    if provider == "twilio":
-        return config.TWILIO_WHATSAPP_NUMBER
     return config.WHATSAPP_PHONE_NUMBER_ID
 
 
@@ -121,8 +119,6 @@ def get_scope_label(scope):
 
 
 def is_rate_limited(phone):
-    """Check if user has sent too many messages recently.
-    Admin is exempt — rapid-fire approving/rejecting is normal admin behavior."""
     if normalize(phone) == normalize(config.ADMIN_WHATSAPP_NUMBER):
         return False
     try:
@@ -133,7 +129,6 @@ def is_rate_limited(phone):
 
 
 def _admin_context(admin_number, req_id, need_deal=False, need_seller=False):
-    """Shared lookup chain for admin actions."""
     req = get_request(req_id)
     if not req:
         reply(admin_number, f"Request #{req_id} not found.")
@@ -157,11 +152,18 @@ def _admin_context(admin_number, req_id, need_deal=False, need_seller=False):
     return ctx
 
 
+def is_autopilot_on():
+    if config.AUTO_ADMIN:
+        return True
+    try:
+        return get_autopilot()
+    except Exception:
+        return False
+
+
 # ============ WEBHOOK ============
 
 def is_valid_meta_signature(req):
-    """Verify Meta webhook signature. Only used when provider=meta.
-    Guards against missing secret — fails safely instead of crashing."""
     if not config.WHATSAPP_APP_SECRET:
         return False
     signature_header = req.headers.get("X-Hub-Signature-256", "")
@@ -176,9 +178,8 @@ def is_valid_meta_signature(req):
     return hmac.compare_digest(expected_signature, their_signature)
 
 
-@app.route("/webhook/meta/verify", methods=["GET"])
+@app.route("/webhook", methods=["GET"])
 def webhook_verify():
-    """Meta verification endpoint. Only used when provider=meta."""
     mode = flask_request.args.get("hub.mode")
     token = flask_request.args.get("hub.verify_token")
     challenge = flask_request.args.get("hub.challenge")
@@ -187,59 +188,8 @@ def webhook_verify():
     return ("Forbidden", 403)
 
 
-@app.route("/webhook", methods=["GET"])
-def webhook_get_root():
-    """Twilio sends a GET to verify the URL exists. Return empty 200."""
-    return ("", 200)
-
-
 @app.route("/webhook", methods=["POST"])
 def webhook():
-    """Handle incoming webhook — routes to Twilio or Meta based on config."""
-    provider = getattr(config, "WHATSAPP_PROVIDER", "twilio")
-    if provider == "twilio":
-        return _handle_twilio_webhook()
-    return _handle_meta_webhook()
-
-
-def _handle_twilio_webhook():
-    """Parse Twilio's form-encoded webhook."""
-    from_number = normalize(flask_request.form.get("From", "").replace("whatsapp:", ""))
-    body = (flask_request.form.get("Body") or "").strip()
-    message_id = flask_request.form.get("MessageSid", "")
-    media_url = flask_request.form.get("MediaUrl0")
-    msg_type = "image" if media_url else "text"
-
-    if not from_number or (not body and not media_url):
-        return ("", 200)
-
-    if not claim_message(message_id):
-        return ("", 200)
-
-    log_message(None, from_number, config.TWILIO_WHATSAPP_NUMBER, "inbound", body or f"[{msg_type}]")
-
-    if is_rate_limited(from_number):
-        logger.warning(f"Rate limited: {from_number}")
-        return ("", 200)
-
-    auto_close_expired_deals()
-    check_stale_items()
-    check_expired_offers()
-    check_pending_sellers_reminder()
-    check_stale_unapproved_requests()
-
-    if from_number == normalize(config.ADMIN_WHATSAPP_NUMBER):
-        handle_admin(from_number, body)
-    elif is_seller(from_number):
-        handle_seller(from_number, body, media_url)
-    else:
-        handle_customer(from_number, body)
-
-    return ("", 200)
-
-
-def _handle_meta_webhook():
-    """Original Meta webhook handler."""
     if not is_valid_meta_signature(flask_request):
         return ("Forbidden", 403)
 
@@ -271,7 +221,7 @@ def _handle_meta_webhook():
     if not claim_message(message_id):
         return ("", 200)
 
-    log_message(None, from_number, config.WHATSAPP_PHONE_NUMBER_ID, "inbound", body or f"[{msg_type}]")
+    log_message(None, from_number, get_from_number(), "inbound", body or f"[{msg_type}]")
 
     if is_rate_limited(from_number):
         logger.warning(f"Rate limited: {from_number}")
@@ -314,10 +264,9 @@ def health_check():
         return jsonify({"status": "unhealthy", "error": str(e)}), 500
 
 
-# ============ UNIFIED ENTRY POINT ============
+# ============ CUSTOMER ============
 
 def handle_customer(from_number, body):
-    """All non-seller, non-admin users start here."""
     user = get_or_create_user(from_number)
     if not user:
         reply(from_number, "Database error. Please try again.")
@@ -472,7 +421,6 @@ def handle_customer(from_number, body):
         update_user_pending_category(user["id"], chosen["id"])
         update_user_state(user["id"], "awaiting_details")
 
-        # Rotating examples per category — picks randomly each time
         examples = {
             "phones": [
                 'iPhone 12 128GB, budget 2500',
@@ -504,13 +452,7 @@ def handle_customer(from_number, body):
             ],
         }
 
-        openers = [
-            "Nice pick!",
-            "Great choice!",
-            "Cool!",
-            "Alright!",
-            "Got it!",
-        ]
+        openers = ["Nice pick!", "Great choice!", "Cool!", "Alright!", "Got it!"]
         opener = random.choice(openers)
         category_examples = examples.get(chosen["code"], ['anything you need, budget 1000'])
         example = random.choice(category_examples)
@@ -525,7 +467,6 @@ def handle_customer(from_number, body):
         budget = extract_budget(text_lower)
         category_id = user.get("pending_category_id")
         category = get_category(category_id) if category_id else None
-
         scope = user.get("preferred_search_scope", config.DEFAULT_SEARCH_SCOPE)
 
         new_req = create_request(
@@ -725,6 +666,24 @@ def customer_accept(from_number, req_id):
           f"Price: GHS {active['price']}\n\n"
           f"Reply 'paid {req_id}' when payment received.")
 
+    if is_autopilot_on():
+        _auto_advance_deal(req_id)
+
+
+def _auto_advance_deal(req_id):
+    def chain():
+        time.sleep(2)
+        mark_paid(config.ADMIN_WHATSAPP_NUMBER, req_id)
+        time.sleep(2)
+        mark_handoff(config.ADMIN_WHATSAPP_NUMBER, req_id)
+        time.sleep(3)
+        deal = get_deal_by_request(req_id)
+        if deal and deal.get("status") == "delivery_window":
+            req = get_request(req_id)
+            if req:
+                customer_confirm_receipt(req_id, req_id)
+    threading.Thread(target=chain, daemon=True).start()
+
 
 def customer_reject(from_number, req_id):
     active = get_active_offer(req_id)
@@ -789,7 +748,14 @@ def customer_confirm_receipt(from_number, req_id):
     update_trust_score(deal["seller_id"], config.TRUST_SCORE_COMPLETED_DEAL)
     increment_completed_deals(deal["seller_id"])
 
-    reply(from_number, f"✅ Request #{req_id} complete. Thank you!")
+    req = get_request(req_id)
+    if req:
+        user = get_user_by_id(req["user_id"])
+        seller = get_seller_by_id(deal["seller_id"])
+        if user:
+            reply(user["whatsapp_number"], f"✅ Request #{req_id} complete. Thank you!")
+        if seller:
+            reply(seller["whatsapp_number"], f"✅ Request #{req_id} complete. Thank you!")
     reply(config.ADMIN_WHATSAPP_NUMBER, f"Request #{req_id}: customer confirmed.")
 
 
@@ -813,7 +779,7 @@ def customer_dispute(from_number, req_id):
           f"⚠️ DISPUTE — Request #{req_id}. Follow up urgently.")
 
 
-# ============ SELLER FLOW ============
+# ============ SELLER ============
 
 def handle_seller(from_number, body, media_id=None):
     seller = get_seller_by_phone(from_number)
@@ -1072,6 +1038,10 @@ def send_admin_menu(to_number):
             {"id": "admin_takeover_customer", "title": "Takeover customer", "description": "You chat"},
             {"id": "admin_release_customer", "title": "Release customer", "description": "Bot resumes"},
         ]},
+        {"title": "Autopilot", "rows": [
+            {"id": "admin_autopilot_on", "title": "Autopilot ON", "description": "Bot runs admin steps"},
+            {"id": "admin_autopilot_off", "title": "Autopilot OFF", "description": "Manual admin mode"},
+        ]},
     ]
     send_whatsapp_list_safe(to_number, "OOAK Admin", "Choose an action:", "Menu", sections)
 
@@ -1116,6 +1086,21 @@ def handle_admin(from_number, body):
         list_all_sellers(from_number)
         return
 
+    if text == "autopilot":
+        on = is_autopilot_on()
+        reply(from_number, f"🤖 Autopilot is {'ON' if on else 'OFF'}\n\nToggle with 'autopilot on' or 'autopilot off'.")
+        return
+
+    if text == "autopilot on":
+        set_autopilot(True)
+        reply(from_number, "🤖 Autopilot ON — bot will run admin steps automatically.")
+        return
+
+    if text == "autopilot off":
+        set_autopilot(False)
+        reply(from_number, "🤖 Autopilot OFF — manual admin mode.")
+        return
+
     if cmd == "approve" and len(parts) >= 2:
         if parts[1] == "seller" and len(parts) >= 3 and parts[2].isdigit():
             approve_seller_cmd(from_number, int(parts[2]))
@@ -1141,10 +1126,20 @@ def handle_admin(from_number, body):
               "approve <id>\nreject <id>\npaid <id>\nhandoff <id>\n"
               "cancel <id> [reason]\ntakeover <id>\nrelease <id>\n"
               "msg <id> <text>\napprove seller <id>\n"
-              "list requests\nlist sellers\nlist all sellers\nstats")
+              "list requests\nlist sellers\nlist all sellers\n"
+              "autopilot on|off\nstats")
 
 
 def handle_admin_menu_tap(from_number, list_id, state):
+    if list_id == "admin_autopilot_on":
+        set_autopilot(True)
+        reply(from_number, "🤖 Autopilot ON.")
+        return
+    if list_id == "admin_autopilot_off":
+        set_autopilot(False)
+        reply(from_number, "🤖 Autopilot OFF.")
+        return
+
     actions = {
         "admin_approve", "admin_reject", "admin_paid", "admin_handoff",
         "admin_takeover_customer", "admin_release_customer",
@@ -1513,12 +1508,16 @@ def check_stale_unapproved_requests():
               f"Reply 'approve {req['id']}' or 'reject {req['id']}'")
 
 
-# ============ SIMULATOR ============
-from simulator_web import register_simulator
-register_simulator(app)
+# ============ SIMULATOR (env-gated) ============
+if os.environ.get("ENABLE_SIMULATOR", "true").lower() == "true":
+    try:
+        from simulator_web import register_simulator
+        register_simulator(app)
+        logger.info("Simulator routes registered")
+    except ImportError as e:
+        logger.warning(f"Simulator not registered: {e}")
 
 
 if __name__ == "__main__":
-    import os
     port = int(os.environ.get("PORT", 5000))
     app.run(host="0.0.0.0", port=port)

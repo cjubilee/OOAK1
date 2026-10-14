@@ -1,12 +1,11 @@
 """
-WhatsApp API client — supports Twilio and Meta providers.
+WhatsApp API client — Meta only.
 """
 import requests
 import config
 import time
 import logging
 from functools import wraps
-from base64 import b64encode
 
 logger = logging.getLogger(__name__)
 
@@ -15,7 +14,6 @@ RETRYABLE_STATUS_CODES = {429, 500, 502, 503, 504}
 
 
 def normalize(number):
-    """Ensure phone number has + prefix."""
     number = (number or "").strip()
     if not number:
         return ""
@@ -55,69 +53,29 @@ def retry_on_failure(max_retries=3, delay=2):
     return decorator
 
 
-# ============ DISPATCHER ============
-
 def send_whatsapp(to_number, body):
-    """Send text via configured provider."""
     if not to_number or not body:
         return None
-    provider = getattr(config, "WHATSAPP_PROVIDER", "twilio")
-    if provider == "twilio":
-        return _send_twilio_text(to_number, body)
     return _send_meta_text(to_number, body)
 
 
 def send_whatsapp_image(to_number, image_url, caption=""):
-    """Send image via configured provider."""
     if not to_number or not image_url:
         return None
-    provider = getattr(config, "WHATSAPP_PROVIDER", "twilio")
-    if provider == "twilio":
-        return _send_twilio_image(to_number, image_url, caption)
     return _send_meta_image(to_number, image_url, caption)
 
 
 def send_whatsapp_list(to_number, header, body_text, button_text, sections):
-    """Send list — Twilio falls back to text, Meta uses native."""
-    provider = getattr(config, "WHATSAPP_PROVIDER", "twilio")
-    if provider == "twilio":
-        return send_whatsapp(to_number, _format_list_as_text(header, body_text, sections))
     return _send_meta_list(to_number, header, body_text, button_text, sections)
 
 
-def _format_list_as_text(header, body_text, sections):
-    """Bug F fix: cleaner numbered list for Twilio fallback."""
-    lines = [f"*{header}*", "", body_text, ""]
-    n = 1
-    for section in sections:
-        lines.append(f"*{section['title']}*")
-        for row in section["rows"]:
-            lines.append(f"{n}. {row['title']}")
-            if row.get("description"):
-                lines.append(f"   _{row['description']}_")
-            n += 1
-        lines.append("")
-    return "\n".join(lines).strip()
-
-
 def send_whatsapp_buttons(to_number, body_text, buttons):
-    """Send buttons — Twilio falls back to text, Meta uses native."""
-    provider = getattr(config, "WHATSAPP_PROVIDER", "twilio")
-    if provider == "twilio":
-        lines = [body_text, ""]
-        for i, b in enumerate(buttons[:3], 1):
-            lines.append(f"{i}. {b['title']}")
-        return send_whatsapp(to_number, "\n".join(lines))
     return _send_meta_buttons(to_number, body_text, buttons)
 
 
 def get_whatsapp_media_url(media_id):
-    """Get download URL for WhatsApp media."""
     if not media_id:
         return None
-    provider = getattr(config, "WHATSAPP_PROVIDER", "twilio")
-    if provider == "twilio":
-        return media_id
     try:
         url = f"https://graph.facebook.com/{GRAPH_API_VERSION}/{media_id}"
         headers = {"Authorization": f"Bearer {config.WHATSAPP_ACCESS_TOKEN}"}
@@ -129,52 +87,6 @@ def get_whatsapp_media_url(media_id):
         logger.error(f"Error getting media URL: {e}")
         return None
 
-
-# ============ TWILIO IMPLEMENTATION ============
-
-@retry_on_failure(max_retries=3, delay=2)
-def _send_twilio_text(to_number, body):
-    sid = config.TWILIO_ACCOUNT_SID
-    token = config.TWILIO_AUTH_TOKEN
-    from_number = config.TWILIO_WHATSAPP_NUMBER
-
-    url = f"https://api.twilio.com/2010-04-01/Accounts/{sid}/Messages.json"
-    auth = b64encode(f"{sid}:{token}".encode()).decode()
-    headers = {
-        "Authorization": f"Basic {auth}",
-        "Content-Type": "application/x-www-form-urlencoded",
-    }
-    payload = {
-        "From": f"whatsapp:{from_number}",
-        "To": f"whatsapp:{normalize(to_number)}",
-        "Body": body[:1600],  # WhatsApp text limit safety
-    }
-    response = requests.post(url, data=payload, headers=headers, timeout=30)
-    if response.status_code >= 400:
-        logger.error(f"[twilio error] {response.status_code}: {response.text[:200]}")
-    return response
-
-
-@retry_on_failure(max_retries=3, delay=2)
-def _send_twilio_image(to_number, image_url, caption=""):
-    sid = config.TWILIO_ACCOUNT_SID
-    token = config.TWILIO_AUTH_TOKEN
-    from_number = config.TWILIO_WHATSAPP_NUMBER
-
-    url = f"https://api.twilio.com/2010-04-01/Accounts/{sid}/Messages.json"
-    auth = b64encode(f"{sid}:{token}".encode()).decode()
-
-    payload = {
-        "From": f"whatsapp:{from_number}",
-        "To": f"whatsapp:{normalize(to_number)}",
-        "Body": (caption or "")[:1000],
-        "MediaUrl": image_url,
-    }
-    headers = {"Authorization": f"Basic {auth}"}
-    return requests.post(url, data=payload, headers=headers, timeout=30)
-
-
-# ============ META IMPLEMENTATION ============
 
 @retry_on_failure(max_retries=3, delay=2)
 def _send_meta_text(to_number, body):
@@ -256,8 +168,6 @@ def _send_meta_buttons(to_number, body_text, buttons):
     return requests.post(url, headers=headers, json=payload, timeout=30)
 
 
-# ============ SAFE WRAPPERS ============
-
 def _send_safe(send_fn, to_number, critical, summary, *args, **kwargs):
     try:
         result = send_fn(to_number, *args, **kwargs)
@@ -280,9 +190,7 @@ def _send_safe(send_fn, to_number, critical, summary, *args, **kwargs):
 
 
 def send_whatsapp_safe(to_number, body, critical=False):
-    return _send_safe(
-        send_whatsapp, to_number, critical, f"Message: {body[:100]}...", body
-    )
+    return _send_safe(send_whatsapp, to_number, critical, f"Message: {body[:100]}...", body)
 
 
 def send_whatsapp_list_safe(to_number, header, body_text, button_text, sections, critical=False):

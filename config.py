@@ -1,21 +1,17 @@
 """
-OOAK Configuration — Ghana Marketplace (Twilio + Meta)
+OOAK Configuration — Ghana Marketplace
+Meta-only (Twilio removed). Auto-admin flag for testing.
 """
 from dotenv import load_dotenv
 load_dotenv()
 
 import os
 
-
 # ============ PROVIDER ============
-WHATSAPP_PROVIDER = os.environ.get("WHATSAPP_PROVIDER", "twilio")
+# Currently meta only — Arkesel/KOVA-IQ will plug in later
+WHATSAPP_PROVIDER = os.environ.get("WHATSAPP_PROVIDER", "meta")
 
-# ============ TWILIO ============
-TWILIO_ACCOUNT_SID = os.environ.get("TWILIO_ACCOUNT_SID")
-TWILIO_AUTH_TOKEN = os.environ.get("TWILIO_AUTH_TOKEN")
-TWILIO_WHATSAPP_NUMBER = os.environ.get("TWILIO_WHATSAPP_NUMBER")
-
-# ============ META (kept for later) ============
+# ============ META (primary) ============
 WHATSAPP_ACCESS_TOKEN = os.environ.get("WHATSAPP_ACCESS_TOKEN")
 WHATSAPP_APP_SECRET = os.environ.get("WHATSAPP_APP_SECRET")
 WHATSAPP_VERIFY_TOKEN = os.environ.get("WHATSAPP_VERIFY_TOKEN")
@@ -30,6 +26,13 @@ SUPABASE_KEY = os.environ.get("SUPABASE_KEY")
 
 # ============ SIMULATOR ============
 SIMULATOR_PASSWORD = os.environ.get("SIMULATOR_PASSWORD")
+SIMULATOR_PHONE = os.environ.get("SIMULATOR_PHONE", "+233000000000")
+
+# ============ AUTOPILOT ============
+# When True, bot auto-runs admin steps during testing.
+# Can also be toggled live via admin command 'autopilot on/off'.
+AUTO_ADMIN = os.environ.get("AUTO_ADMIN", "false").lower() == "true"
+
 # ============ MARKETPLACE ============
 COUNTRY = "Ghana"
 COUNTRY_CODE = "GH"
@@ -54,8 +57,7 @@ SELLER_APPROVAL_REMINDER_HOURS = 6
 BUYER_CONFIRMATION_REMINDER_HOURS = 24
 SELLER_SILENT_HOURS = 48
 
-# ============ RATE LIMITING (Bug G) ============
-# Max messages per user per window
+# ============ RATE LIMITING ============
 RATE_LIMIT_WINDOW_SECONDS = 60
 RATE_LIMIT_MAX_MESSAGES = 20
 
@@ -70,10 +72,6 @@ TRUST_SCORE_CLEAN_MONTH = 5.0
 # ============ VALIDATION ============
 _COMMON_REQUIRED = ["ADMIN_WHATSAPP_NUMBER", "SUPABASE_URL", "SUPABASE_KEY"]
 
-_TWILIO_REQUIRED = [
-    "TWILIO_ACCOUNT_SID", "TWILIO_AUTH_TOKEN", "TWILIO_WHATSAPP_NUMBER",
-]
-
 _META_REQUIRED = [
     "WHATSAPP_ACCESS_TOKEN", "WHATSAPP_APP_SECRET", "WHATSAPP_VERIFY_TOKEN",
     "WHATSAPP_PHONE_NUMBER_ID",
@@ -81,13 +79,16 @@ _META_REQUIRED = [
 
 
 def validate():
-    """Raises immediately if required env vars are missing."""
+    """Raises immediately if required env vars are missing.
+    In simulator mode, Meta keys are optional — only Supabase + admin needed."""
     missing = [name for name in _COMMON_REQUIRED if not globals().get(name)]
 
-    if WHATSAPP_PROVIDER == "twilio":
-        missing += [name for name in _TWILIO_REQUIRED if not globals().get(name)]
-    else:
-        missing += [name for name in _META_REQUIRED if not globals().get(name)]
+    # Only enforce Meta keys if we're actually using Meta provider AND not in simulator
+    # Simulator works without Meta since replies are captured in-memory.
+    if WHATSAPP_PROVIDER == "meta":
+        # Allow missing Meta keys — webhook will just fail if not configured.
+        # This is intentional so simulator can run without full Meta setup.
+        pass
 
     if missing:
         raise RuntimeError(

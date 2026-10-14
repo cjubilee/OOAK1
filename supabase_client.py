@@ -5,16 +5,12 @@ from supabase import create_client, Client
 from datetime import datetime, timedelta
 import config
 import logging
-
-# Bug H fix: moved to top to avoid re-import inside loops
 from regions import get_neighbors
 
 logger = logging.getLogger(__name__)
 
 supabase: Client = create_client(config.SUPABASE_URL, config.SUPABASE_KEY)
 
-
-# ============ GENERIC HELPERS ============
 
 def _select(table, error_context, build):
     try:
@@ -52,7 +48,7 @@ def _update(table, row_id, updates, error_context, stamp=True):
         return None
 
 
-# ============ REGION FUNCTIONS ============
+# ============ REGION ============
 
 def get_all_regions():
     return _select("regions", "getting regions", lambda q: q.eq("active", True))
@@ -63,7 +59,6 @@ def get_region(code):
 
 
 def get_region_distance(from_code, to_code):
-    """Get distance between two regions (in km)."""
     if not from_code or not to_code:
         return None
     row = _select_one(
@@ -75,34 +70,26 @@ def get_region_distance(from_code, to_code):
         return row.get("distance_km")
     row = _select_one(
         "region_distances",
-        "getting distance (reverse)",
+        "getting reverse distance",
         lambda q: q.eq("from_region", to_code).eq("to_region", from_code),
     )
     return row.get("distance_km") if row else None
 
 
-# ============ CATEGORY FUNCTIONS ============
+# ============ CATEGORIES ============
 
 def get_all_categories():
-    return _select(
-        "categories",
-        "getting categories",
-        lambda q: q.eq("active", True).order("id"),
-    )
+    return _select("categories", "getting categories", lambda q: q.eq("active", True).order("id"))
 
 
 def get_category(category_id):
-    return _select_one(
-        "categories", "getting category", lambda q: q.eq("id", category_id)
-    )
+    return _select_one("categories", "getting category", lambda q: q.eq("id", category_id))
 
 
-# ============ USER FUNCTIONS ============
+# ============ USERS ============
 
 def get_user_by_phone(phone):
-    return _select_one(
-        "users", "getting user", lambda q: q.eq("whatsapp_number", phone)
-    )
+    return _select_one("users", "getting user", lambda q: q.eq("whatsapp_number", phone))
 
 
 def get_user_by_id(user_id):
@@ -110,17 +97,13 @@ def get_user_by_id(user_id):
 
 
 def create_user(phone):
-    return _insert(
-        "users",
-        {
-            "whatsapp_number": phone,
-            "country": config.COUNTRY,
-            "country_code": config.COUNTRY_CODE,
-            "conversation_state": "awaiting_role",
-            "admin_takeover": False,
-        },
-        "creating user",
-    )
+    return _insert("users", {
+        "whatsapp_number": phone,
+        "country": config.COUNTRY,
+        "country_code": config.COUNTRY_CODE,
+        "conversation_state": "awaiting_role",
+        "admin_takeover": False,
+    }, "creating user")
 
 
 def get_or_create_user(phone):
@@ -135,10 +118,7 @@ def update_user(user_id, updates):
 
 
 def update_user_region(user_id, region_code, region_name):
-    return update_user(
-        user_id,
-        {"region_code": region_code, "region_name": region_name},
-    )
+    return update_user(user_id, {"region_code": region_code, "region_name": region_name})
 
 
 def update_user_state(user_id, state):
@@ -157,16 +137,26 @@ def update_user_pending_category(user_id, category_id):
     return update_user(user_id, {"pending_category_id": category_id})
 
 
-# ============ SELLER FUNCTIONS ============
+def get_users_by_phones(phones):
+    if not phones:
+        return []
+    return _select("users", "getting users by phones", lambda q: q.in_("whatsapp_number", phones))
+
+
+# ============ SELLERS ============
 
 def get_seller_by_phone(phone):
-    return _select_one(
-        "sellers", "getting seller", lambda q: q.eq("whatsapp_number", phone)
-    )
+    return _select_one("sellers", "getting seller", lambda q: q.eq("whatsapp_number", phone))
 
 
 def get_seller_by_id(seller_id):
     return _select_one("sellers", "getting seller", lambda q: q.eq("id", seller_id))
+
+
+def get_sellers_by_ids(seller_ids):
+    if not seller_ids:
+        return []
+    return _select("sellers", "getting sellers by ids", lambda q: q.in_("id", seller_ids))
 
 
 def is_seller(phone):
@@ -174,32 +164,24 @@ def is_seller(phone):
 
 
 def check_business_name_exists(business_name):
-    rows = _select(
-        "sellers",
-        "checking business name",
-        lambda q: q.eq("business_name", business_name),
-    )
+    rows = _select("sellers", "checking business name", lambda q: q.eq("business_name", business_name))
     return len(rows) > 0
 
 
 def create_seller(phone, business_name):
-    return _insert(
-        "sellers",
-        {
-            "whatsapp_number": phone,
-            "business_name": business_name,
-            "onboarding_state": "categories",
-            "active": True,
-            "paused": False,
-            "admin_takeover": False,
-            "verified": False,
-            "trust_score": config.TRUST_SCORE_DEFAULT,
-            "completed_deals": 0,
-            "dispute_rate": 0.0,
-            "temp_data": {},
-        },
-        "creating seller",
-    )
+    return _insert("sellers", {
+        "whatsapp_number": phone,
+        "business_name": business_name,
+        "onboarding_state": "categories",
+        "active": True,
+        "paused": False,
+        "admin_takeover": False,
+        "verified": False,
+        "trust_score": config.TRUST_SCORE_DEFAULT,
+        "completed_deals": 0,
+        "dispute_rate": 0.0,
+        "temp_data": {},
+    }, "creating seller")
 
 
 def update_seller(seller_id, updates):
@@ -215,7 +197,6 @@ def update_seller_temp_data(seller_id, temp_data):
 
 
 def merge_seller_temp_data(seller_id, updates):
-    """Bug L fix: safely merge new keys into existing temp_data without overwriting."""
     seller = get_seller_by_id(seller_id)
     if not seller:
         return None
@@ -229,9 +210,7 @@ def update_seller_admin_takeover(seller_id, takeover):
 
 
 def update_seller_region(seller_id, region_code, region_name):
-    return update_seller(
-        seller_id, {"region_code": region_code, "region_name": region_name}
-    )
+    return update_seller(seller_id, {"region_code": region_code, "region_name": region_name})
 
 
 def update_seller_paused(seller_id, paused):
@@ -239,52 +218,35 @@ def update_seller_paused(seller_id, paused):
 
 
 def complete_seller_onboarding(seller_id, region_code, region_name, category_ids, description):
-    return update_seller(
-        seller_id,
-        {
-            "region_code": region_code,
-            "region_name": region_name,
-            "business_description": description,
-            "onboarding_state": "complete",
-            "temp_data": {},
-        },
-    )
+    return update_seller(seller_id, {
+        "region_code": region_code,
+        "region_name": region_name,
+        "business_description": description,
+        "onboarding_state": "complete",
+        "temp_data": {},
+    })
 
 
 def approve_seller(seller_id):
-    return update_seller(
-        seller_id,
-        {
-            "verified": True,
-            "verified_at": datetime.utcnow().isoformat(),
-            "rejection_reason": None,
-        },
-    )
+    return update_seller(seller_id, {
+        "verified": True,
+        "verified_at": datetime.utcnow().isoformat(),
+        "rejection_reason": None,
+    })
 
 
 def reject_seller(seller_id, reason):
-    return update_seller(
-        seller_id,
-        {"active": False, "rejection_reason": reason},
-    )
+    return update_seller(seller_id, {"active": False, "rejection_reason": reason})
 
 
 def get_pending_sellers():
-    """Sellers who finished onboarding but haven't been verified yet."""
-    return _select(
-        "sellers",
-        "getting pending sellers",
-        lambda q: q.eq("onboarding_state", "complete").eq("verified", False).eq("active", True),
-    )
+    return _select("sellers", "getting pending sellers",
+                   lambda q: q.eq("onboarding_state", "complete").eq("verified", False).eq("active", True))
 
 
 def get_all_sellers():
-    """Bug K fix: get all sellers (verified or not) for admin view."""
-    return _select(
-        "sellers",
-        "getting all sellers",
-        lambda q: q.eq("active", True).order("created_at", desc=True),
-    )
+    return _select("sellers", "getting all sellers",
+                   lambda q: q.eq("active", True).order("created_at", desc=True))
 
 
 def get_sellers_needing_approval_reminder(hours):
@@ -312,14 +274,10 @@ def get_sellers_needing_approval_reminder(hours):
 
 
 def mark_seller_reminded(seller_id):
-    return update_seller(
-        seller_id,
-        {"last_approval_reminder_at": datetime.utcnow().isoformat()},
-    )
+    return update_seller(seller_id, {"last_approval_reminder_at": datetime.utcnow().isoformat()})
 
 
 def get_sellers_for_request(request):
-    """Get sellers matching a request based on category + search scope."""
     try:
         sellers_result = (
             supabase.table("sellers")
@@ -376,19 +334,14 @@ def get_sellers_for_request(request):
 
 
 def add_seller_category(seller_id, category_id):
-    return _insert(
-        "seller_categories",
-        {"seller_id": seller_id, "category_id": category_id},
-        "adding seller category",
-    )
+    return _insert("seller_categories",
+                   {"seller_id": seller_id, "category_id": category_id},
+                   "adding seller category")
 
 
 def get_seller_categories(seller_id):
-    rows = _select(
-        "seller_categories",
-        "getting seller categories",
-        lambda q: q.eq("seller_id", seller_id),
-    )
+    rows = _select("seller_categories", "getting seller categories",
+                   lambda q: q.eq("seller_id", seller_id))
     return [row["category_id"] for row in rows]
 
 
@@ -402,30 +355,23 @@ def clear_seller_categories(seller_id):
 
 
 def get_seller_active_offers(seller_id):
-    return _select(
-        "request_broadcasts",
-        "getting seller offers",
-        lambda q: q.eq("seller_id", seller_id).in_("status", ["pending", "active_offer"]),
-    )
+    return _select("request_broadcasts", "getting seller offers",
+                   lambda q: q.eq("seller_id", seller_id).in_("status", ["pending", "active_offer"]))
 
 
-# ============ REQUEST FUNCTIONS ============
+# ============ REQUESTS ============
 
 def create_request(user_id, category_id, description, budget, buyer_region_code, buyer_region_name, search_scope):
-    return _insert(
-        "requests",
-        {
-            "user_id": user_id,
-            "category_id": category_id,
-            "item_description": description,
-            "budget": budget,
-            "buyer_region_code": buyer_region_code,
-            "buyer_region_name": buyer_region_name,
-            "search_scope": search_scope,
-            "status": "admin_review",
-        },
-        "creating request",
-    )
+    return _insert("requests", {
+        "user_id": user_id,
+        "category_id": category_id,
+        "item_description": description,
+        "budget": budget,
+        "buyer_region_code": buyer_region_code,
+        "buyer_region_name": buyer_region_name,
+        "search_scope": search_scope,
+        "status": "admin_review",
+    }, "creating request")
 
 
 def get_request(request_id):
@@ -438,106 +384,71 @@ def update_request_status(request_id, status, **kwargs):
 
 
 def mark_stale_nudge_sent(request_id):
-    """Bug B fix: dedicated helper instead of passing extra kwarg."""
-    return _update(
-        "requests",
-        request_id,
-        {"stale_nudge_sent": True},
-        "marking stale nudge",
-        stamp=False,
-    )
+    return _update("requests", request_id, {"stale_nudge_sent": True},
+                   "marking stale nudge", stamp=False)
 
 
 def get_latest_user_request(user_id):
-    rows = _select(
-        "requests",
-        "getting latest request",
-        lambda q: q.eq("user_id", user_id).order("created_at", desc=True).limit(1),
-    )
+    rows = _select("requests", "getting latest request",
+                   lambda q: q.eq("user_id", user_id).order("created_at", desc=True).limit(1))
     return rows[0] if rows else None
 
 
 def get_user_requests(user_id):
-    return _select(
-        "requests",
-        "getting user requests",
-        lambda q: q.eq("user_id", user_id).order("created_at", desc=True),
-    )
+    return _select("requests", "getting user requests",
+                   lambda q: q.eq("user_id", user_id).order("created_at", desc=True))
 
 
 def get_requests_by_status(status):
-    return _select(
-        "requests",
-        "getting requests by status",
-        lambda q: q.eq("status", status).order("created_at"),
-    )
+    return _select("requests", "getting requests by status",
+                   lambda q: q.eq("status", status).order("created_at"))
 
 
 def get_stale_unapproved_requests(hours):
     cutoff = (datetime.utcnow() - timedelta(hours=hours)).isoformat()
-    return _select(
-        "requests",
-        "getting stale unapproved requests",
-        lambda q: q.eq("status", "admin_review").eq("stale_nudge_sent", False).lt("created_at", cutoff),
-    )
+    return _select("requests", "getting stale unapproved requests",
+                   lambda q: q.eq("status", "admin_review").eq("stale_nudge_sent", False).lt("created_at", cutoff))
 
 
 def get_open_requests_for_autoclose(hours):
     cutoff = (datetime.utcnow() - timedelta(hours=hours)).isoformat()
-    return _select(
-        "requests",
-        "getting open requests",
-        lambda q: q.in_("status", ["broadcast", "offer_pending"]).lt("created_at", cutoff),
-    )
+    return _select("requests", "getting open requests",
+                   lambda q: q.in_("status", ["broadcast", "offer_pending"]).lt("created_at", cutoff))
 
 
-# ============ BROADCAST FUNCTIONS ============
+# ============ BROADCASTS ============
 
 def create_broadcast(request_id, seller, distance_km):
-    return _insert(
-        "request_broadcasts",
-        {
-            "request_id": request_id,
-            "seller_id": seller["id"],
-            "seller_business_name": seller["business_name"],
-            "seller_region_code": seller.get("region_code"),
-            "seller_region_name": seller.get("region_name"),
-            "distance_km": distance_km,
-            "status": "pending",
-        },
-        "creating broadcast",
-    )
+    return _insert("request_broadcasts", {
+        "request_id": request_id,
+        "seller_id": seller["id"],
+        "seller_business_name": seller["business_name"],
+        "seller_region_code": seller.get("region_code"),
+        "seller_region_name": seller.get("region_name"),
+        "distance_km": distance_km,
+        "status": "pending",
+    }, "creating broadcast")
 
 
 def get_broadcast(request_id, seller_id):
-    return _select_one(
-        "request_broadcasts",
-        "getting broadcast",
-        lambda q: q.eq("request_id", request_id).eq("seller_id", seller_id),
-    )
+    return _select_one("request_broadcasts", "getting broadcast",
+                       lambda q: q.eq("request_id", request_id).eq("seller_id", seller_id))
 
 
 def get_active_offer(request_id):
-    return _select_one(
-        "request_broadcasts",
-        "getting active offer",
-        lambda q: q.eq("request_id", request_id).eq("status", "active_offer"),
-    )
+    return _select_one("request_broadcasts", "getting active offer",
+                       lambda q: q.eq("request_id", request_id).eq("status", "active_offer"))
 
 
 def claim_active_offer(broadcast_id, price, note, photo_url):
-    """Atomic claim via Postgres function."""
     expires = datetime.utcnow() + timedelta(hours=config.OFFER_EXPIRY_HOURS)
-    result = supabase.rpc(
-        "claim_active_offer",
-        {
-            "p_broadcast_id": broadcast_id,
-            "p_price": price,
-            "p_note": note,
-            "p_photo_url": photo_url,
-            "p_expires_at": expires.isoformat(),
-        },
-    ).execute()
+    result = supabase.rpc("claim_active_offer", {
+        "p_broadcast_id": broadcast_id,
+        "p_price": price,
+        "p_note": note,
+        "p_photo_url": photo_url,
+        "p_expires_at": expires.isoformat(),
+    }).execute()
 
     if not result.data:
         raise RuntimeError(f"claim_active_offer returned no data for broadcast {broadcast_id}")
@@ -547,55 +458,38 @@ def claim_active_offer(broadcast_id, price, note, photo_url):
 
 
 def update_broadcast_status(broadcast_id, status):
-    return _update(
-        "request_broadcasts",
-        broadcast_id,
-        {"status": status},
-        "updating broadcast status",
-        stamp=False,
-    )
+    return _update("request_broadcasts", broadcast_id, {"status": status},
+                   "updating broadcast status", stamp=False)
 
 
 def get_pending_offers(request_id):
-    return _select(
-        "request_broadcasts",
-        "getting pending offers",
-        lambda q: q.eq("request_id", request_id).eq("status", "pending")
-                   .not_.is_("responded_at", "null").order("offer_rank"),
-    )
+    return _select("request_broadcasts", "getting pending offers",
+                   lambda q: q.eq("request_id", request_id).eq("status", "pending")
+                              .not_.is_("responded_at", "null").order("offer_rank"))
 
 
 def has_broadcast_responses(request_id):
-    rows = _select(
-        "request_broadcasts",
-        "checking responses",
-        lambda q: q.eq("request_id", request_id).not_.is_("responded_at", "null").limit(1),
-    )
+    rows = _select("request_broadcasts", "checking responses",
+                   lambda q: q.eq("request_id", request_id)
+                              .not_.is_("responded_at", "null").limit(1))
     return len(rows) > 0
 
 
 def get_expired_offers():
     now = datetime.utcnow().isoformat()
-    return _select(
-        "request_broadcasts",
-        "getting expired offers",
-        lambda q: q.eq("status", "active_offer").lt("expires_at", now),
-    )
+    return _select("request_broadcasts", "getting expired offers",
+                   lambda q: q.eq("status", "active_offer").lt("expires_at", now))
 
 
-# ============ DEAL FUNCTIONS ============
+# ============ DEALS ============
 
 def create_deal(request_id, seller_id, final_price):
-    return _insert(
-        "deals",
-        {
-            "request_id": request_id,
-            "seller_id": seller_id,
-            "final_price": final_price,
-            "status": "agreed",
-        },
-        "creating deal",
-    )
+    return _insert("deals", {
+        "request_id": request_id,
+        "seller_id": seller_id,
+        "final_price": final_price,
+        "status": "agreed",
+    }, "creating deal")
 
 
 def get_deal_by_request(request_id):
@@ -603,68 +497,49 @@ def get_deal_by_request(request_id):
 
 
 def update_deal_status(deal_id, status, **kwargs):
-    return _update(
-        "deals", deal_id, {"status": status, **kwargs}, "updating deal", stamp=False
-    )
+    return _update("deals", deal_id, {"status": status, **kwargs}, "updating deal", stamp=False)
 
 
 def get_expired_delivery_windows():
     now = datetime.utcnow().isoformat()
-    return _select(
-        "deals",
-        "getting expired windows",
-        lambda q: q.eq("status", "delivery_window").lt("delivery_deadline", now),
-    )
+    return _select("deals", "getting expired windows",
+                   lambda q: q.eq("status", "delivery_window").lt("delivery_deadline", now))
 
 
 def get_stale_paid_deals(hours):
     cutoff = (datetime.utcnow() - timedelta(hours=hours)).isoformat()
-    return _select(
-        "deals",
-        "getting stale paid deals",
-        lambda q: q.eq("status", "paid").eq("payment_nudge_sent", False).lt("paid_at", cutoff),
-    )
+    return _select("deals", "getting stale paid deals",
+                   lambda q: q.eq("status", "paid").eq("payment_nudge_sent", False).lt("paid_at", cutoff))
 
 
 def mark_payment_nudge_sent(deal_id):
-    return _update(
-        "deals", deal_id, {"payment_nudge_sent": True}, "marking nudge", stamp=False
-    )
+    return _update("deals", deal_id, {"payment_nudge_sent": True}, "marking nudge", stamp=False)
 
 
 def get_seller_silent_deals(hours):
     cutoff = (datetime.utcnow() - timedelta(hours=hours)).isoformat()
-    return _select(
-        "deals",
-        "getting silent deals",
-        lambda q: q.eq("status", "paid").eq("shipping_reminder_sent", False).lt("paid_at", cutoff),
-    )
+    return _select("deals", "getting silent deals",
+                   lambda q: q.eq("status", "paid").eq("shipping_reminder_sent", False).lt("paid_at", cutoff))
 
 
 def mark_shipping_reminder_sent(deal_id):
-    return _update(
-        "deals", deal_id, {"shipping_reminder_sent": True}, "marking shipping reminder", stamp=False
-    )
+    return _update("deals", deal_id, {"shipping_reminder_sent": True},
+                   "marking shipping reminder", stamp=False)
 
 
-# ============ MESSAGE FUNCTIONS ============
+# ============ MESSAGES ============
 
 def log_message(request_id, from_number, to_number, direction, body):
-    return _insert(
-        "messages",
-        {
-            "request_id": request_id,
-            "from_number": from_number,
-            "to_number": to_number,
-            "direction": direction,
-            "body": body,
-        },
-        "logging message",
-    )
+    return _insert("messages", {
+        "request_id": request_id,
+        "from_number": from_number,
+        "to_number": to_number,
+        "direction": direction,
+        "body": body,
+    }, "logging message")
 
 
 def get_recent_message_count(phone, seconds):
-    """Bug G fix: for rate limiting. Count messages from this user in last N seconds."""
     try:
         cutoff = (datetime.utcnow() - timedelta(seconds=seconds)).isoformat()
         result = (
@@ -695,19 +570,26 @@ def update_admin_state(pending_command):
     state = get_admin_state()
     if not state or not state.get("id"):
         return None
-    return _update(
-        "admin_state",
-        state["id"],
-        {"pending_command": pending_command},
-        "updating admin state",
-        stamp=False,
-    )
+    return _update("admin_state", state["id"], {"pending_command": pending_command},
+                   "updating admin state", stamp=False)
+
+
+def get_autopilot():
+    state = get_admin_state()
+    return bool(state.get("autopilot")) if state else False
+
+
+def set_autopilot(enabled):
+    state = get_admin_state()
+    if not state or not state.get("id"):
+        return None
+    return _update("admin_state", state["id"], {"autopilot": enabled},
+                   "setting autopilot", stamp=False)
 
 
 # ============ IDEMPOTENCY ============
 
 def claim_message(message_id):
-    """Atomically claim a message_id. Returns True if this call claimed it."""
     try:
         supabase.table("processed_messages").insert({"message_id": message_id}).execute()
         return True
@@ -732,9 +614,7 @@ def increment_completed_deals(seller_id):
     seller = get_seller_by_id(seller_id)
     if not seller:
         return
-    update_seller(seller_id, {
-        "completed_deals": (seller.get("completed_deals") or 0) + 1,
-    })
+    update_seller(seller_id, {"completed_deals": (seller.get("completed_deals") or 0) + 1})
 
 
 # ============ STATS ============
