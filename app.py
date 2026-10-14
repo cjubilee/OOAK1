@@ -254,11 +254,18 @@ def extract_message(payload):
     except (KeyError, IndexError, TypeError):
         return None, None
 
-
 @app.route("/health", methods=["GET"])
 def health_check():
     try:
         get_all_regions()
+
+        # Run periodic maintenance on every ping
+        auto_close_expired_deals()
+        check_stale_items()
+        check_expired_offers()
+        check_pending_sellers_reminder()
+        check_stale_unapproved_requests()
+
         return jsonify({"status": "healthy", "timestamp": datetime.utcnow().isoformat()}), 200
     except Exception as e:
         return jsonify({"status": "unhealthy", "error": str(e)}), 500
