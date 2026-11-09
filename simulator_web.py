@@ -13,6 +13,7 @@ import uuid
 from datetime import datetime
 from flask import request, jsonify, make_response, render_template_string, Response
 import config
+import mode
 import sim_bridge
 import demo_scripts
 
@@ -604,11 +605,12 @@ CHAT_HTML = r"""
     };
 
     const CHIPS = {
-        buyer: [['Say hi', 'hi'], ['Show menu', 'menu'], ['My orders', 'my orders'],
-                ['What can I ask for?', 'scope'], ['Policies', 'policies'], ['My profile', 'profile']],
-        seller: [['Show menu', 'menu'], ['My offers', 'my offers'], ['My deals', 'my deals'],
-                 ['Stats', 'stats'], ['Pause', 'pause'], ['Resume', 'resume']]
-    };
+    buyer: [['Say hi', 'hi'], ['Show menu', 'menu'], ['My orders', 'my orders'],
+            ['What can I ask for?', 'whatcanibuy'], ['Scope', 'scope'],
+            ['Policies', 'policies'], ['My profile', 'profile']],
+    seller: [['Show menu', 'menu'], ['My offers', 'my offers'], ['My deals', 'my deals'],
+             ['Stats', 'stats'], ['Pause', 'pause'], ['Resume', 'resume']]
+};
 
     function renderChips() {
         chipsEl.innerHTML = '';
@@ -1397,13 +1399,14 @@ def _normalize_number(raw):
         return n if re.fullmatch(r"\+233\d{9}", n) else None
     return n if re.fullmatch(r"\+\d{8,15}", n) else None
 
-
 def register_simulator(app):
 
     def _get_phone():
         return request.cookies.get("sim_phone") or config.SIMULATOR_PHONE
 
     def _is_admin():
+        if not mode.admin_available():
+            return False
         secret = _admin_secret()
         return bool(secret) and _token_ok(secret, request.cookies.get(ADMIN_COOKIE))
 
@@ -1414,7 +1417,6 @@ def register_simulator(app):
             new_phone = "+233" + str(uuid.uuid4().int)[:9]
             resp.set_cookie("sim_phone", new_phone, max_age=86400)
         return resp
-
     @app.route("/sim/msg", methods=["POST"])
     def sim_msg():
         data = request.get_json() or {}
@@ -1554,6 +1556,8 @@ def register_simulator(app):
 
     @app.route("/sim/admin", methods=["GET"])
     def sim_admin_page():
+        if not mode.admin_available():
+            return _no_store(make_response("<h3>Admin is disabled in Demo Mode.</h3>", 404))
         return _no_store(make_response(ADMIN_DASH_HTML if _is_admin() else ADMIN_LOGIN_HTML))
 
     @app.route("/sim/admin/login", methods=["POST"])

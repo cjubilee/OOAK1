@@ -1,15 +1,40 @@
 """
 Supabase Client for OOAK — Ghana Marketplace
+Now schema-aware: routes to `public` (live) or `demo` based on OOAK_MODE.
 """
+import os
 from supabase import create_client, Client
 from datetime import datetime, timedelta
 import config
 import logging
+import mode
 from regions import get_neighbors
 
 logger = logging.getLogger(__name__)
 
+# 1. Create the base client
 supabase: Client = create_client(config.SUPABASE_URL, config.SUPABASE_KEY)
+
+# 2. Apply the schema based on mode.py
+# If schema is 'demo', every table call goes to demo.<table>
+supabase.postgrest.schema(mode.SCHEMA)
+
+# 3. Also update the RPC schema, so functions like claim_active_offer
+# go to demo.claim_active_offer instead of public.claim_active_offer
+supabase.rpc = supabase.postgrest.schema(mode.SCHEMA).rpc
+# ── demo detection ──────────────────────────────────────────────────────
+# sim_bridge.is_active() is True while a /sim request is being handled
+# (interactive chat OR demo player). We stamp that onto every inserted
+# row so the admin dashboard can filter real vs demo. If sim_bridge is
+# not importable (production without simulator files), this safely
+# returns False and every row is treated as real.
+# ────────────────────────────────────────────────────────────────────────
+def _is_demo():
+    try:
+        import sim_bridge
+        return sim_bridge.is_active()
+    except Exception:
+        return False
 
 
 def _select(table, error_context, build):
@@ -30,6 +55,8 @@ def _select_one(table, error_context, build):
 
 def _insert(table, payload, error_context):
     try:
+        if _is_demo():
+            payload = {**payload, "is_demo": True}
         result = supabase.table(table).insert(payload).execute()
         return result.data[0] if result.data else None
     except Exception as e:
