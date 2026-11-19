@@ -273,9 +273,13 @@ def tick():
         check_expired_offers()
         check_pending_sellers_reminder()
         check_stale_unapproved_requests()
-        return jsonify({"status": "maintenance complete"}), 200
+        
+        # ONLY THIS LINE CHANGES: We return a tiny "OK" instead of a big JSON report.
+        return "OK", 200
+        
     except Exception as e:
-        return jsonify({"status": "error", "error": str(e)}), 500
+        # If it crashes, just return a short error
+        return f"Error: {str(e)}", 500
 
 # ============ CUSTOMER ============
 
